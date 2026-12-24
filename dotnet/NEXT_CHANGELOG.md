@@ -72,6 +72,9 @@
   that use only JSON or protobuf streams. A project that references Apache.Arrow
   directly at a lower version fails restore with NU1605. Migration: raise the
   direct Apache.Arrow reference to 18.0.0 or later.
+- Building from source now requires Rust 1.89 or newer (was 1.88), because the
+  bundled native build enables the FFI's `avro` feature. NuGet consumers are not
+  affected. Migration: update the Rust toolchain before running `make build`.
 
 ### New Features and Improvements
 
@@ -102,11 +105,13 @@
   `ZerobusSdk.SetLoggerFactory` factory, category `Databricks.Zerobus`, on the SDK thread
   that ran the callback. With no factory set, it goes to `Trace`.
 
-- Every async method except `DisposeAsync` now takes an optional trailing
-  `CancellationToken` parameter: the `ZerobusSdk` stream factories (including
-  the deprecated factories) and `RecreateStreamAsync` overloads, and on both
-  stream types `IngestRecordAsync`, `IngestRecordsAsync`,
-  `WaitForOffsetAsync`, `FlushAsync`, `CloseAsync` and
+- Every async method except `DisposeAsync`, `CreateAvroStreamAsync`,
+  `RecreateStreamAsync(AvroZerobusStream)`, and `IngestRecordAsync`,
+  `IngestRecordsAsync` and `GetUnackedRecordsAsync` on `AvroZerobusStream` now
+  takes an optional trailing `CancellationToken` parameter: the `ZerobusSdk` stream
+  factories (including the deprecated factories) and the non-Avro
+  `RecreateStreamAsync` overloads, and on both stream types `IngestRecordAsync`,
+  `IngestRecordsAsync`, `WaitForOffsetAsync`, `FlushAsync`, `CloseAsync` and
   `GetUnackedRecordsAsync`. An already-canceled token starts no native work.
   Except for recreate, cancellation after scheduling stops the wait only. A
   canceled ingest may still become durable; do not retry it or it may be written
@@ -175,7 +180,7 @@
   removes reconnect retries) or disabling recovery (no reconnects). Temporary
   headers-provider errors on the first open use this limit too, even when recovery
   is off.
-- JSON and protobuf streams now use a dedicated gRPC connection by default.
+- JSON, protobuf, and Avro streams now use a dedicated gRPC connection by default.
   Call `ZerobusSdk.CreateBuilder().ConnectionPerStream(false)` to share one
   HTTP/2 connection across streams.
 - `ZerobusSdk.GetToken` returns the table-scoped OAuth token the SDK uses for its
@@ -260,6 +265,17 @@
   the table name and, for reconnects, the reason. An Arrow stream reports these counters
   only if a listener for the meter is enabled when the stream is created. See the README
   "Metrics" section.
+- Added Avro streams (Beta) with `CreateAvroStream` / `CreateAvroStreamAsync`
+  using `StreamAuth`. Set `TableProperties.AvroSchema` to the JSON writer schema;
+  `AvroZerobusStream` ingests pre-encoded datums. Generic creates reject Avro, and
+  `TableProperties.AvroSchema` on a JSON, protobuf or untyped create throws
+  `ArgumentException`. `CreateAvroStreamAsync`, `RecreateStreamAsync(AvroZerobusStream)`,
+  and `IngestRecordAsync`, `IngestRecordsAsync` and `GetUnackedRecordsAsync` on
+  `AvroZerobusStream` do not take a `CancellationToken` yet.
+  The native build enables `avro` and requires Rust 1.89 or newer. A library
+  without the feature raises a non-retryable `ZerobusException`. Avro streams report
+  the in-flight gauge and errors counter with stream kind `avro`. See
+  `examples/AvroBatch`.
 
 ### Deprecations
 
@@ -505,7 +521,7 @@
   `zerobus_get_default_config`.
 - Made the .NET release workflow build-only. It now packs the NuGet package and uploads it as an artifact; publishing and the GitHub Release happen downstream.
 - Pin the full NuGet restore graph with `packages.lock.json` and fail CI restore when the lock files are stale (`RestoreLockedMode`).
-- The bundled native libraries are built with the FFI's `pat-auth` feature, which exports the personal access token entry points.
+- The bundled native libraries enable `pat-auth` and `avro` for personal access token authentication and Avro ingestion.
 - `build_native.sh` runs cargo on every build, so the `--force` flag is now a no-op. It is still accepted so existing scripts keep working.
 
 ### API Changes
@@ -524,7 +540,8 @@
   `StreamConfigurationOptions.AckCallback` and
   `StreamConfigurationOptions.CallbackMaxWaitTime`.
 - Added `CancellationToken` parameters to all `ZerobusSdk` async stream factories
-  (including deprecated factories) and `RecreateStreamAsync` overloads, to
+  (including deprecated factories, but not `CreateAvroStreamAsync`) and the
+  non-Avro `RecreateStreamAsync` overloads, to
   `IngestRecordAsync`, `IngestRecordsAsync` and `GetUnackedRecordsAsync` on
   `ZerobusStream`, `JsonZerobusStream` and `ProtoZerobusStream`, and to
   `WaitForOffsetAsync`, `FlushAsync` and `CloseAsync` on `ZerobusStream` and
@@ -586,3 +603,7 @@
   (`TimeSpan?`). The `*Ms` properties stay as deprecated aliases.
 - `ZerobusSdk` now implements `IAsyncDisposable` and adds `DisposeAsync()`.
   `IHeadersProvider` adds a default `GetHeadersAsync(CancellationToken)` member.
+
+- Added `RecordType.Avro`, `TableProperties.AvroSchema`, `AvroZerobusStream`,
+  `ZerobusSdk.CreateAvroStream` / `CreateAvroStreamAsync` with `StreamAuth`, and
+  `RecreateStream` / `RecreateStreamAsync` overloads for Avro streams (Beta).
